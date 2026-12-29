@@ -12,6 +12,12 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
 import BottomNav from "../components/BottomNav";
 import { COLORS } from "../constants/theme";
+import { useAuth } from "../context/AuthContext";
+import {
+  getBillHistory,
+  getMeterHistory,
+  listComplaints,
+} from "../services/apiClient";
 
 type FilterType =
   | "All"
@@ -98,10 +104,63 @@ const SAMPLE_ACTIVITIES: ActivityItem[] = [
 ];
 
 export default function HistoryScreen() {
+  const { isAuthenticated } = useAuth();
   const [selectedFilter, setSelectedFilter] = useState<FilterType>("All");
   const [showSample, setShowSample] = useState(false);
+  const [realActivities, setRealActivities] = useState<ActivityItem[]>([]);
 
-  const items = showSample ? SAMPLE_ACTIVITIES : [];
+  React.useEffect(() => {
+    if (!isAuthenticated) {
+      setRealActivities([]);
+      return;
+    }
+    Promise.all([getBillHistory(), getMeterHistory(), listComplaints()])
+      .then(([billsRes, meterRes, complaintsRes]) => {
+        const list: ActivityItem[] = [];
+        for (const b of billsRes.bills || []) {
+          const isWater = b.utility_type === "Water";
+          list.push({
+            id: `bill-${b.id}`,
+            department: isWater ? "Water Tax" : "Electricity",
+            title: `${b.utility_type || "Utility"} Bill · ${b.period}`,
+            subtitle: `Due ${b.due_date} · ${b.status}`,
+            date: b.due_date,
+            amount: `₹${b.amount}`,
+            icon: isWater ? "water" : "flash",
+            iconColor: isWater ? COLORS.cyan : COLORS.blue,
+            iconBg: isWater ? COLORS.cyanBg : COLORS.lightBlue,
+          });
+        }
+        for (const m of meterRes.meter_checks || []) {
+          list.push({
+            id: `meter-${m.id}`,
+            department: "Electricity",
+            title: `Meter Check · ${m.result}`,
+            subtitle: `Reading: ${m.extracted_reading ?? "Pending"}`,
+            date: m.created_at.slice(0, 10),
+            icon: "camera",
+            iconColor: COLORS.blue,
+            iconBg: COLORS.lightBlue,
+          });
+        }
+        for (const c of complaintsRes.complaints || []) {
+          list.push({
+            id: `cmp-${c.id}`,
+            department: "Complaints",
+            title: "Complaint Draft",
+            subtitle: c.draft_text,
+            date: c.created_at.slice(0, 10),
+            icon: "chatbox-ellipses",
+            iconColor: "#DB2777",
+            iconBg: "#FDF2F8",
+          });
+        }
+        setRealActivities(list);
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
+
+  const items = showSample ? SAMPLE_ACTIVITIES : realActivities;
   const filtered =
     selectedFilter === "All"
       ? items

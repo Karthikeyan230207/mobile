@@ -16,6 +16,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import ScreenHeader from "../components/ScreenHeader";
 import { COLORS } from "../constants/theme";
+import { useAuth } from "../context/AuthContext";
+import { createComplaint, listComplaints } from "../services/apiClient";
 
 type Department = "Electricity" | "Water Tax" | "Mobile Recharge";
 type ComplaintStatus = "Submitted" | "In Progress" | "Resolved";
@@ -101,7 +103,26 @@ const STATUS_STYLE: Record<
 };
 
 export default function ComplaintsScreen() {
+  const { isAuthenticated } = useAuth();
   const [complaints, setComplaints] = useState<Complaint[]>([]);
+
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    listComplaints()
+      .then((res) => {
+        const mapped: Complaint[] = (res.complaints || []).map((c) => ({
+          id: c.id.slice(0, 8).toUpperCase(),
+          department: "Electricity",
+          category: "Saved Draft",
+          referenceNumber: c.bill_id ? c.bill_id.slice(0, 8) : "General",
+          description: c.draft_text,
+          status: "Submitted",
+          createdAt: c.created_at ? c.created_at.slice(0, 10) : "Saved Draft",
+        }));
+        setComplaints(mapped);
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
   const [showDemo, setShowDemo] = useState(false);
   const [formVisible, setFormVisible] = useState(false);
   const [selectedComplaint, setSelectedComplaint] = useState<Complaint | null>(
@@ -122,7 +143,7 @@ export default function ComplaintsScreen() {
     setCategory(CATEGORIES[dept][0]);
   };
 
-  const handleSubmitComplaint = () => {
+  const handleSubmitComplaint = async () => {
     if (!description.trim() || description.trim().length < 10) {
       Alert.alert(
         "Description required",
@@ -131,14 +152,29 @@ export default function ComplaintsScreen() {
       return;
     }
 
+    const draftText = `[${department} - ${category}]${
+      referenceNumber.trim() ? ` (Ref: ${referenceNumber.trim()})` : ""
+    } ${description.trim()}`;
+
+    let createdId = `CMP-${Math.floor(1000 + Math.random() * 9000)}`;
+    if (isAuthenticated) {
+      try {
+        const res = await createComplaint(draftText);
+        createdId = res.complaint.id.slice(0, 8).toUpperCase();
+      } catch (err: any) {
+        Alert.alert("Save error", err?.message || "Could not save complaint draft.");
+        return;
+      }
+    }
+
     const newItem: Complaint = {
-      id: `CMP-${Math.floor(1000 + Math.random() * 9000)}`,
+      id: createdId,
       department,
       category,
       referenceNumber: referenceNumber.trim() || "Not provided",
       description: description.trim(),
       status: "Submitted",
-      createdAt: "Local UI Preview",
+      createdAt: isAuthenticated ? "Saved Draft" : "Local UI Preview",
     };
 
     setComplaints((prev) => [newItem, ...prev]);
@@ -147,8 +183,10 @@ export default function ComplaintsScreen() {
     setFormVisible(false);
 
     Alert.alert(
-      "Complaint saved (UI Preview)",
-      "Your complaint has been added to local preview state. Backend submission will be enabled once connected."
+      isAuthenticated ? "Complaint draft saved" : "Complaint saved (UI Preview)",
+      isAuthenticated
+        ? "Your complaint draft has been saved to your account. It has not been officially submitted to an external department."
+        : "Your complaint has been added to local preview state. Log in to save drafts to your account."
     );
   };
 

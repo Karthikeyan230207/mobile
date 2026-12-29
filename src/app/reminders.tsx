@@ -17,6 +17,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import ScreenHeader from "../components/ScreenHeader";
 import { COLORS } from "../constants/theme";
+import { useAuth } from "../context/AuthContext";
+import { getOutstandingBills } from "../services/apiClient";
 
 type Department = "Electricity" | "Water Tax" | "Mobile Recharge";
 
@@ -33,7 +35,33 @@ type ReminderItem = {
 const DEPARTMENTS: Department[] = ["Electricity", "Water Tax", "Mobile Recharge"];
 
 export default function RemindersScreen() {
+  const { isAuthenticated } = useAuth();
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
+
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    getOutstandingBills()
+      .then((res) => {
+        const billReminders: ReminderItem[] = (res.bills || []).map((b) => ({
+          id: `bill-${b.id}`,
+          title: `${b.utility_type || "Utility"} Bill (${b.period})`,
+          department:
+            b.utility_type === "Water"
+              ? "Water Tax"
+              : b.utility_type === "Mobile"
+              ? "Mobile Recharge"
+              : "Electricity",
+          dueDate: b.due_date,
+          amount: String(b.amount),
+          enabled: true,
+          completed: b.status === "Paid",
+        }));
+        if (billReminders.length > 0) {
+          setReminders(billReminders);
+        }
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 

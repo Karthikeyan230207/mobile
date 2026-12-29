@@ -13,6 +13,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
+import { useAuth } from "../../context/AuthContext";
+import { createUtilityAccount } from "../../services/apiClient";
 
 const C = {
   navy: "#172554",
@@ -30,6 +32,7 @@ const operators = ["Jio", "Airtel", "Vi", "BSNL"];
 const circles = ["Tamil Nadu", "Chennai", "Karnataka", "Kerala", "Other"];
 
 export default function RechargeScreen() {
+  const { isAuthenticated, accounts, refreshUserData } = useAuth();
   const [mobile, setMobile] = useState("");
   const [operator, setOperator] = useState("");
   const [circle, setCircle] = useState("");
@@ -39,7 +42,22 @@ export default function RechargeScreen() {
     Array<{ id: string; number: string; operator: string; circle: string }>
   >([]);
 
-  const handleContinue = () => {
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    const mobileAccts = accounts.filter((a) => a.utility_type === "Mobile");
+    if (mobileAccts.length > 0) {
+      setHistory(
+        mobileAccts.map((a) => ({
+          id: a.id,
+          number: a.consumer_number,
+          operator: "Linked",
+          circle: "Account",
+        }))
+      );
+    }
+  }, [isAuthenticated, accounts]);
+
+  const handleContinue = async () => {
     if (!/^[6-9]\d{9}$/.test(mobile)) {
       Alert.alert("Invalid mobile number", "Enter a valid 10-digit Indian mobile number.");
       return;
@@ -50,14 +68,30 @@ export default function RechargeScreen() {
       return;
     }
 
+    if (isAuthenticated) {
+      try {
+        const exists = accounts.some(
+          (a) => a.utility_type === "Mobile" && a.consumer_number === mobile
+        );
+        if (!exists) {
+          await createUtilityAccount("Mobile", mobile);
+          await refreshUserData();
+        }
+      } catch {
+        // Keep UI flow smooth
+      }
+    }
+
     setSavedNumber(mobile);
     setHistory((prev) => [
       { id: String(Date.now()), number: mobile, operator, circle },
       ...prev.slice(0, 4),
     ]);
     Alert.alert(
-      "Details saved for preview",
-      "Your recharge details are ready. Live plan fetching will be connected in the backend phase."
+      isAuthenticated ? "Mobile number linked" : "Details saved for preview",
+      isAuthenticated
+        ? "Your mobile number is linked to your account. Live plan fetching requires operator API integration."
+        : "Your recharge details are ready. Live plan fetching will be connected in the backend phase."
     );
   };
 

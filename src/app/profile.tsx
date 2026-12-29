@@ -15,11 +15,16 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
 import BottomNav from "../components/BottomNav";
 import { COLORS } from "../constants/theme";
+import { useAuth } from "../context/AuthContext";
+import { updateMyProfile } from "../services/apiClient";
 
 type LanguagePref = "Tamil" | "English" | "Tanglish";
 
 export default function ProfileScreen() {
-  const [language, setLanguage] = useState<LanguagePref>("Tanglish");
+  const { isAuthenticated, profile, accounts, signOut, refreshUserData } = useAuth();
+  const [language, setLanguage] = useState<LanguagePref>(
+    profile?.preferred_language === "ta" ? "Tamil" : "English"
+  );
   const [billAlerts, setBillAlerts] = useState(true);
   const [complaintUpdates, setComplaintUpdates] = useState(true);
   const [infoModal, setInfoModal] = useState<{
@@ -27,18 +32,59 @@ export default function ProfileScreen() {
     body: string;
   } | null>(null);
 
+  React.useEffect(() => {
+    if (profile?.preferred_language === "ta") {
+      setLanguage("Tamil");
+    } else if (profile?.preferred_language === "en") {
+      setLanguage("English");
+    }
+  }, [profile?.preferred_language]);
+
+  const handleLanguageChange = async (lang: LanguagePref) => {
+    setLanguage(lang);
+    if (isAuthenticated) {
+      const code: "en" | "ta" = lang === "Tamil" ? "ta" : "en";
+      try {
+        await updateMyProfile({ preferred_language: code });
+        await refreshUserData();
+      } catch {
+        // Ignore network error on preference toggle
+      }
+    }
+  };
+
   const handleLogoutPress = () => {
-    Alert.alert(
-      "Log out",
-      "You are currently browsing in Guest mode. Would you like to go to the Sign In screen?",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Go to Login",
-          onPress: () => router.push("/auth/login" as Href),
+    if (!isAuthenticated) {
+      Alert.alert(
+        "Log out",
+        "You are currently browsing in Guest mode. Would you like to go to the Sign In screen?",
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Go to Login",
+            onPress: () => router.push("/auth/login" as Href),
+          },
+        ]
+      );
+      return;
+    }
+
+    Alert.alert("Log out", "Are you sure you want to sign out of MyBillMate?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Log out",
+        style: "destructive",
+        onPress: async () => {
+          await signOut();
+          router.replace("/" as Href);
         },
-      ]
-    );
+      },
+    ]);
+  };
+
+  const countByType = (t: "Electricity" | "Water" | "Mobile") => {
+    const c = accounts.filter((a) => a.utility_type === t).length;
+    return c > 0 ? `${c} linked` : "Not linked";
   };
 
   return (
@@ -60,39 +106,47 @@ export default function ProfileScreen() {
 
           <View style={{ flex: 1 }}>
             <View style={styles.nameRow}>
-              <Text style={styles.userName}>Guest User</Text>
+              <Text style={styles.userName}>
+                {isAuthenticated && profile?.name ? profile.name : "Guest User"}
+              </Text>
               <View style={styles.guestBadge}>
-                <Text style={styles.guestBadgeText}>GUEST</Text>
+                <Text style={styles.guestBadgeText}>
+                  {isAuthenticated ? "VERIFIED" : "GUEST"}
+                </Text>
               </View>
             </View>
             <Text style={styles.userPhone}>
-              Mobile number: Not linked yet
+              {isAuthenticated && profile?.phone
+                ? profile.phone
+                : "Mobile number: Not linked yet"}
             </Text>
           </View>
         </View>
 
         {/* Auth CTA */}
-        <View style={styles.authCard}>
-          <Text style={styles.authTitle}>Sign in to MyBillMate</Text>
-          <Text style={styles.authDesc}>
-            Link your +91 mobile number to save electricity, water tax, and
-            recharge details across sessions.
-          </Text>
-          <View style={styles.authButtons}>
-            <Pressable
-              style={styles.loginBtn}
-              onPress={() => router.push("/auth/login" as Href)}
-            >
-              <Text style={styles.loginBtnText}>Log in</Text>
-            </Pressable>
-            <Pressable
-              style={styles.signupBtn}
-              onPress={() => router.push("/auth/signup" as Href)}
-            >
-              <Text style={styles.signupBtnText}>Create account</Text>
-            </Pressable>
+        {!isAuthenticated ? (
+          <View style={styles.authCard}>
+            <Text style={styles.authTitle}>Sign in to MyBillMate</Text>
+            <Text style={styles.authDesc}>
+              Link your +91 mobile number to save electricity, water tax, and
+              recharge details across sessions.
+            </Text>
+            <View style={styles.authButtons}>
+              <Pressable
+                style={styles.loginBtn}
+                onPress={() => router.push("/auth/login" as Href)}
+              >
+                <Text style={styles.loginBtnText}>Log in</Text>
+              </Pressable>
+              <Pressable
+                style={styles.signupBtn}
+                onPress={() => router.push("/auth/signup" as Href)}
+              >
+                <Text style={styles.signupBtnText}>Create account</Text>
+              </Pressable>
+            </View>
           </View>
-        </View>
+        ) : null}
 
         {/* Linked Utility Services */}
         <Text style={styles.sectionTitle}>Linked Utility Services</Text>
@@ -100,21 +154,21 @@ export default function ProfileScreen() {
           {[
             {
               label: "Electricity",
-              status: "Not linked",
+              status: countByType("Electricity"),
               icon: "flash-outline" as const,
               color: COLORS.blue,
               route: "/services/electricity",
             },
             {
               label: "Water Tax",
-              status: "Not linked",
+              status: countByType("Water"),
               icon: "water-outline" as const,
               color: COLORS.cyan,
               route: "/services/water-tax",
             },
             {
               label: "Mobile Recharge",
-              status: "Not linked",
+              status: countByType("Mobile"),
               icon: "phone-portrait-outline" as const,
               color: COLORS.purple,
               route: "/services/recharge",
@@ -153,7 +207,7 @@ export default function ProfileScreen() {
             {(["Tamil", "English", "Tanglish"] as LanguagePref[]).map((lang) => (
               <Pressable
                 key={lang}
-                onPress={() => setLanguage(lang)}
+                onPress={() => handleLanguageChange(lang)}
                 style={[
                   styles.langChip,
                   language === lang && styles.langChipActive,

@@ -16,10 +16,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
 import { COLORS } from "../../constants/theme";
+import { sendOtp, verifyOtp } from "../../services/apiClient";
+import { useAuth } from "../../context/AuthContext";
 
 export default function SignupScreen() {
+  const { setAuthenticatedSession } = useAuth();
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
+  const [preferredLanguage, setPreferredLanguage] = useState<"en" | "ta">("en");
   const [otp, setOtp] = useState("");
   const [step, setStep] = useState<"details" | "otp">("details");
   const [loading, setLoading] = useState(false);
@@ -33,7 +37,7 @@ export default function SignupScreen() {
     return () => clearInterval(timer);
   }, [resendTimer]);
 
-  const handleContinue = () => {
+  const handleContinue = async () => {
     if (!fullName.trim() || fullName.trim().length < 2) {
       Alert.alert("Invalid name", "Please enter your full name.");
       return;
@@ -48,33 +52,53 @@ export default function SignupScreen() {
     }
 
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      await sendOtp(phone, fullName.trim(), preferredLanguage);
       setStep("otp");
       setResendTimer(30);
-    }, 250);
+    } catch (err: any) {
+      Alert.alert("OTP Error", err?.message || "Unable to send OTP.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleVerify = () => {
+  const handleVerify = async () => {
     if (!/^\d{6}$/.test(otp)) {
       Alert.alert("Invalid OTP", "Please enter the 6-digit OTP.");
       return;
     }
 
-    Alert.alert(
-      "Verification not connected",
-      "Account creation and OTP verification will be enabled when backend authentication is integrated."
-    );
+    setLoading(true);
+    try {
+      const res = await verifyOtp(
+        phone,
+        otp,
+        fullName.trim(),
+        preferredLanguage
+      );
+      await setAuthenticatedSession(res.profile);
+      router.replace("/" as Href);
+    } catch (err: any) {
+      Alert.alert("Verification failed", err?.message || "Invalid OTP.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleResend = () => {
+  const handleResend = async () => {
     if (resendTimer > 0) return;
     setOtp("");
-    setResendTimer(30);
-    Alert.alert(
-      "Resend OTP",
-      "OTP service is not connected yet. This is a UI preview."
-    );
+    setLoading(true);
+    try {
+      await sendOtp(phone, fullName.trim(), preferredLanguage);
+      setResendTimer(30);
+      Alert.alert("OTP Sent", "A new OTP has been sent to your mobile number.");
+    } catch (err: any) {
+      Alert.alert("Resend OTP Error", err?.message || "Unable to resend OTP.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

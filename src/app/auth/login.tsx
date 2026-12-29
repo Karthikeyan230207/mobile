@@ -16,6 +16,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
+import { sendOtp, verifyOtp } from "../../services/apiClient";
+import { useAuth } from "../../context/AuthContext";
 
 const COLORS = {
   navy: "#172554",
@@ -29,6 +31,7 @@ const COLORS = {
 };
 
 export default function LoginScreen() {
+  const { setAuthenticatedSession } = useAuth();
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [step, setStep] = useState<"phone" | "otp">("phone");
@@ -43,41 +46,55 @@ export default function LoginScreen() {
     return () => clearInterval(timer);
   }, [resendTimer]);
 
-  const handleContinue = () => {
+  const handleContinue = async () => {
     if (!/^[6-9]\d{9}$/.test(phone)) {
       Alert.alert("Invalid number", "Please enter a valid 10-digit Indian mobile number.");
       return;
     }
 
-    // UI preview only. Actual OTP sending will be integrated with the backend.
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      await sendOtp(phone);
       setStep("otp");
       setResendTimer(30);
-    }, 250);
+    } catch (err: any) {
+      Alert.alert("OTP Error", err?.message || "Unable to send OTP.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleVerify = () => {
+  const handleVerify = async () => {
     if (!/^\d{6}$/.test(otp)) {
       Alert.alert("Invalid OTP", "Please enter the 6-digit OTP.");
       return;
     }
 
-    Alert.alert(
-      "Verification not connected",
-      "OTP verification will be enabled when backend authentication is integrated."
-    );
+    setLoading(true);
+    try {
+      const res = await verifyOtp(phone, otp);
+      await setAuthenticatedSession(res.profile);
+      router.replace("/" as Href);
+    } catch (err: any) {
+      Alert.alert("Verification failed", err?.message || "Invalid OTP.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleResend = () => {
+  const handleResend = async () => {
     if (resendTimer > 0) return;
     setOtp("");
-    setResendTimer(30);
-    Alert.alert(
-      "Resend OTP",
-      "OTP service is not connected yet. This is a UI preview."
-    );
+    setLoading(true);
+    try {
+      await sendOtp(phone);
+      setResendTimer(30);
+      Alert.alert("OTP Sent", "A new OTP has been sent to your mobile number.");
+    } catch (err: any) {
+      Alert.alert("Resend OTP Error", err?.message || "Unable to resend OTP.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

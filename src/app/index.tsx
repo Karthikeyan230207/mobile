@@ -30,6 +30,8 @@ import {
 } from "expo-audio";
 
 import { askVoiceAI } from "../services/api";
+import { getVoiceWelcome, sendOtp, verifyOtp } from "../services/apiClient";
+import { useAuth } from "../context/AuthContext";
 
 type Message = {
   id: number;
@@ -110,6 +112,14 @@ const SERVICES = [
 ];
 
 export default function HomeScreen() {
+  const {
+    isAuthenticated,
+    profile,
+    accounts,
+    welcomePlayed,
+    setWelcomePlayed,
+    setAuthenticatedSession,
+  } = useAuth();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   const [recording, setRecording] = useState(false);
@@ -167,6 +177,45 @@ export default function HomeScreen() {
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });
   }, [messages, streamedText]);
+
+  // AUTHENTICATED VOICE WELCOME (2-5s after entering dashboard, no mic permission needed)
+  useEffect(() => {
+    if (!isAuthenticated || welcomePlayed) return;
+
+    const timer = setTimeout(async () => {
+      setWelcomePlayed(true);
+      try {
+        const welcome = await getVoiceWelcome();
+        const welcomeMsg: Message = {
+          id: Date.now(),
+          type: "assistant",
+          text: welcome.text,
+          intent: "welcome",
+          audioBase64: welcome.audio_base64 || undefined,
+        };
+        setMessages((prev) => (prev.length === 0 ? [welcomeMsg] : prev));
+        setStreamingMessageId(welcomeMsg.id);
+        if (welcome.audio_base64) {
+          replayAudio(welcome.audio_base64, welcomeMsg.id);
+        }
+      } catch {
+        const fallbackName = profile?.name ? ` ${profile.name}` : "";
+        const fallbackText =
+          profile?.preferred_language === "ta"
+            ? `வணக்கம்${fallbackName}! MyBillMate-க்கு உங்களை வரவேற்கிறோம். உங்கள் மின்சாரக் கட்டணம், குடிநீர் வரி மற்றும் மொபைல் சேவைகள் பற்றி என்னிடம் கேட்கலாம்.`
+            : `Welcome${fallbackName} to MyBillMate! You can ask me about your electricity bills, water tax and mobile services.`;
+        const welcomeMsg: Message = {
+          id: Date.now(),
+          type: "assistant",
+          text: fallbackText,
+          intent: "welcome",
+        };
+        setMessages((prev) => (prev.length === 0 ? [welcomeMsg] : prev));
+      }
+    }, 2500);
+
+    return () => clearTimeout(timer);
+  }, [isAuthenticated, welcomePlayed, profile, setWelcomePlayed]);
 
   // AUDIO CLEANUP
 
@@ -389,7 +438,7 @@ export default function HomeScreen() {
     setAuthError("");
   };
 
-  const handleAuthSubmit = () => {
+  const handleAuthSubmit = async () => {
     if (!otpSent) {
       if (authMode === "signup" && !name.trim()) {
         setAuthError("Please enter your full name.");
@@ -404,9 +453,12 @@ export default function HomeScreen() {
       }
 
       setAuthError("");
-
-      // UI ONLY: Real OTP API is not connected yet.
-      setOtpSent(true);
+      try {
+        await sendOtp(mobile, authMode === "signup" ? name.trim() : undefined);
+        setOtpSent(true);
+      } catch (err: any) {
+        setAuthError(err?.message || "Unable to send OTP.");
+      }
       return;
     }
 
@@ -415,20 +467,29 @@ export default function HomeScreen() {
       return;
     }
 
-    Alert.alert(
-      "OTP Verification",
-      "OTP verification backend is not connected yet. This is only a UI demonstration."
-    );
+    setAuthError("");
+    try {
+      const res = await verifyOtp(
+        mobile,
+        otp,
+        authMode === "signup" ? name.trim() : undefined
+      );
+      await setAuthenticatedSession(res.profile);
+      closeAuth();
+    } catch (err: any) {
+      setAuthError(err?.message || "OTP verification failed.");
+    }
   };
 
-  const resendOtp = () => {
+  const resendOtp = async () => {
     setOtp("");
     setAuthError("");
-
-    Alert.alert(
-      "OTP",
-      "Resend OTP API is not connected yet."
-    );
+    try {
+      await sendOtp(mobile);
+      Alert.alert("OTP", "A new OTP has been sent.");
+    } catch (err: any) {
+      Alert.alert("OTP", err?.message || "Unable to resend OTP.");
+    }
   };
 
   // SERVICE NAVIGATION
@@ -473,7 +534,9 @@ export default function HomeScreen() {
           <View style={styles.headerTopRow}>
             <View style={styles.guestBadge}>
               <View style={styles.onlineDot} />
-              <Text style={styles.guestText}>GUEST</Text>
+              <Text style={styles.guestText}>
+                {isAuthenticated ? "SIGNED IN" : "GUEST"}
+              </Text>
             </View>
 
             <Pressable
@@ -490,19 +553,25 @@ export default function HomeScreen() {
             </Pressable>
           </View>
 
-          <Pressable
-            style={styles.headerLogin}
-            onPress={() => openAuth("login")}
-          >
+          {!isAuthenticated ? (
+            <Pressable
+              style={styles.headerLogin}
+              onPress={() => openAuth("login")}
+            >
+              <Text style={styles.headerLoginText}>
+                Log in
+              </Text>
+              <Ionicons
+                name="arrow-forward"
+                size={13}
+                color={COLORS.blue}
+              />
+            </Pressable>
+          ) : (
             <Text style={styles.headerLoginText}>
-              Log in
+              {accounts.length} linked
             </Text>
-            <Ionicons
-              name="arrow-forward"
-              size={13}
-              color={COLORS.blue}
-            />
-          </Pressable>
+          )}
         </View>
       </View>
 
@@ -524,7 +593,9 @@ export default function HomeScreen() {
               </Text>
 
               <Text style={styles.mainTitle}>
-                Hello there!
+                {isAuthenticated && profile?.name
+                  ? `Hello, ${profile.name}!`
+                  : "Hello there!"}
               </Text>
 
               <Text style={styles.mainSubtitle}>

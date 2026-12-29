@@ -16,6 +16,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
+import { useAuth } from "../../context/AuthContext";
+import {
+  createBill,
+  createUtilityAccount,
+  getBillHistory,
+} from "../../services/apiClient";
 
 const C = {
   navy: "#172554",
@@ -30,6 +36,7 @@ const C = {
 };
 
 export default function ElectricityScreen() {
+  const { isAuthenticated, accounts, refreshUserData } = useAuth();
   const [modalVisible, setModalVisible] = useState(false);
   const [consumerNumber, setConsumerNumber] = useState("");
   const [billingPeriod, setBillingPeriod] = useState("");
@@ -59,13 +66,43 @@ export default function ElectricityScreen() {
     }>
   >([]);
 
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    getBillHistory("Electricity")
+      .then((res) => {
+        const bills = res.bills || [];
+        if (bills.length > 0) {
+          const latest = bills[0];
+          setBill({
+            consumerNumber: latest.consumer_number || "",
+            billingPeriod: latest.period,
+            previousReading: String(latest.previous_reading ?? ""),
+            currentReading: String(latest.current_reading ?? ""),
+            billAmount: String(latest.amount),
+            dueDate: latest.due_date,
+            lastPayment: latest.status === "Paid" ? String(latest.amount) : "",
+          });
+          setHistory(
+            bills.map((b) => ({
+              id: b.id,
+              period: b.period,
+              amount: String(b.amount),
+              units: Number(b.units ?? 0),
+              dueDate: b.due_date,
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
+
   const units =
     bill &&
     Number(bill.currentReading) >= Number(bill.previousReading)
       ? Number(bill.currentReading) - Number(bill.previousReading)
       : null;
 
-  const saveBillPreview = () => {
+  const saveBillPreview = async () => {
     if (
       !consumerNumber.trim() ||
       !previousReading.trim() ||
@@ -92,6 +129,63 @@ export default function ElectricityScreen() {
     const computedUnits = Number(currentReading) - Number(previousReading);
     const periodLabel = billingPeriod.trim() || "Current Cycle";
 
+    if (isAuthenticated) {
+      try {
+        let acct = accounts.find(
+          (a) =>
+            a.utility_type === "Electricity" &&
+            a.consumer_number === consumerNumber.trim()
+        );
+        if (!acct) {
+          const createdAcct = await createUtilityAccount(
+            "Electricity",
+            consumerNumber.trim()
+          );
+          acct = createdAcct.account;
+        }
+        const isoDue = /^\d{4}-\d{2}-\d{2}$/.test(dueDate.trim())
+          ? dueDate.trim()
+          : new Date().toISOString().slice(0, 10);
+
+        const createdBill = await createBill({
+          account_id: acct.id,
+          period: periodLabel,
+          previous_reading: Number(previousReading),
+          current_reading: Number(currentReading),
+          units: computedUnits,
+          amount: Number(billAmount),
+          due_date: isoDue,
+          status: "Unpaid",
+        });
+
+        await refreshUserData();
+        setHistory((prev) => [
+          {
+            id: createdBill.bill.id,
+            period: createdBill.bill.period,
+            amount: String(createdBill.bill.amount),
+            units: Number(createdBill.bill.units ?? computedUnits),
+            dueDate: createdBill.bill.due_date,
+          },
+          ...prev,
+        ]);
+      } catch (err: any) {
+        Alert.alert("Save error", err?.message || "Could not save to backend.");
+        return;
+      }
+    } else {
+      setHistory((prev) => [
+        {
+          id: String(Date.now()),
+          period: periodLabel,
+          amount: billAmount,
+          units: computedUnits,
+          dueDate,
+        },
+        ...prev,
+      ]);
+    }
+
     setBill({
       consumerNumber,
       billingPeriod: periodLabel,
@@ -102,21 +196,12 @@ export default function ElectricityScreen() {
       lastPayment: lastPayment.trim(),
     });
 
-    setHistory((prev) => [
-      {
-        id: String(Date.now()),
-        period: periodLabel,
-        amount: billAmount,
-        units: computedUnits,
-        dueDate,
-      },
-      ...prev,
-    ]);
-
     setModalVisible(false);
     Alert.alert(
-      "Preview updated",
-      "These details are stored only in this screen's temporary state. Backend saving will be connected later."
+      isAuthenticated ? "Bill saved" : "Preview updated",
+      isAuthenticated
+        ? "Your electricity bill has been saved to your MyBillMate account."
+        : "These details are stored only in this screen's temporary state. Log in to save permanently."
     );
   };
 

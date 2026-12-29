@@ -12,6 +12,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
 import ScreenHeader from "../components/ScreenHeader";
 import { COLORS } from "../constants/theme";
+import { useAuth } from "../context/AuthContext";
+import {
+  getElectricityInsights,
+  getWaterTaxInsights,
+} from "../services/apiClient";
 
 const SAMPLE_USAGE = [
   { label: "Sep", units: 190, amount: 820 },
@@ -21,9 +26,50 @@ const SAMPLE_USAGE = [
 ];
 
 export default function InsightsScreen() {
+  const { isAuthenticated } = useAuth();
   const [sampleMode, setSampleMode] = useState(false);
+  const [ebSeries, setEbSeries] = useState<
+    Array<{ label: string; units: number; amount: number }>
+  >([]);
+  const [ebSummary, setEbSummary] = useState<{
+    latestAmount?: number;
+    latestUnits?: number | null;
+    prevAmount?: number;
+    prevUnits?: number | null;
+    amountDiff?: number | null;
+  } | null>(null);
+  const [waterTotal, setWaterTotal] = useState<number | null>(null);
 
-  const maxUnits = Math.max(...SAMPLE_USAGE.map((u) => u.units));
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    Promise.all([getElectricityInsights(), getWaterTaxInsights()])
+      .then(([eb, wt]) => {
+        if (eb.has_data && eb.series.length > 0) {
+          setEbSeries(
+            eb.series.map((s) => ({
+              label: s.period.slice(0, 6),
+              units: s.units,
+              amount: s.amount,
+            }))
+          );
+          setEbSummary({
+            latestAmount: eb.latest_bill?.amount,
+            latestUnits: eb.latest_bill?.units,
+            prevAmount: eb.previous_bill?.amount,
+            prevUnits: eb.previous_bill?.units,
+            amountDiff: eb.amount_difference,
+          });
+        }
+        if (wt.has_data) {
+          setWaterTotal(wt.total_outstanding);
+        }
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
+
+  const hasRealData = ebSeries.length > 0 || waterTotal !== null;
+  const activeSeries = hasRealData && !sampleMode ? ebSeries : SAMPLE_USAGE;
+  const maxUnits = Math.max(...activeSeries.map((u) => u.units), 1);
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -68,7 +114,7 @@ export default function InsightsScreen() {
           </Pressable>
         </View>
 
-        {!sampleMode ? (
+        {!sampleMode && !hasRealData ? (
           <>
             <View style={styles.emptyCard}>
               <View style={styles.emptyIcon}>
@@ -109,27 +155,41 @@ export default function InsightsScreen() {
               <View style={styles.navyTop}>
                 <View>
                   <Text style={styles.navyLabel}>
-                    SAMPLE · ELECTRICITY OVERVIEW
+                    {hasRealData && !sampleMode
+                      ? "YOUR ELECTRICITY OVERVIEW"
+                      : "SAMPLE · ELECTRICITY OVERVIEW"}
                   </Text>
-                  <Text style={styles.navyValue}>245 kWh · ₹1,120</Text>
+                  <Text style={styles.navyValue}>
+                    {hasRealData && !sampleMode && ebSummary
+                      ? `${ebSummary.latestUnits ?? 0} kWh · ₹${ebSummary.latestAmount ?? 0}`
+                      : "245 kWh · ₹1,120"}
+                  </Text>
                 </View>
                 <View style={styles.trendBadge}>
                   <Ionicons name="trending-up" size={15} color="#FCA5A5" />
-                  <Text style={styles.trendText}>+19.5% vs Nov</Text>
+                  <Text style={styles.trendText}>
+                    {hasRealData && !sampleMode && ebSummary?.amountDiff != null
+                      ? `${ebSummary.amountDiff >= 0 ? "+" : ""}₹${ebSummary.amountDiff} vs prev`
+                      : "+19.5% vs Nov"}
+                  </Text>
                 </View>
               </View>
               <Text style={styles.navyHint}>
-                Sample comparison against previous billing period (Nov: 205 kWh).
+                {hasRealData && !sampleMode
+                  ? "Calculated from your saved electricity bill records."
+                  : "Sample comparison against previous billing period (Nov: 205 kWh)."}
               </Text>
             </View>
 
             {/* Usage Trends Chart */}
             <Text style={styles.sectionTitle}>
-              Usage & Bill Trends (Sample)
+              {hasRealData && !sampleMode
+                ? "Usage & Bill Trends"
+                : "Usage & Bill Trends (Sample)"}
             </Text>
             <View style={styles.chartCard}>
               <View style={styles.chartBars}>
-                {SAMPLE_USAGE.map((item) => {
+                {activeSeries.map((item) => {
                   const heightPct = Math.round((item.units / maxUnits) * 110);
                   return (
                     <View key={item.label} style={styles.barColumn}>

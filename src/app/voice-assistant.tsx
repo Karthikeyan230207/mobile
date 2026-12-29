@@ -23,6 +23,7 @@ import {
 } from "expo-audio";
 
 import { askVoiceAI } from "../services/api";
+import { useAuth } from "../context/AuthContext";
 
 const C = {
   navy: "#172554",
@@ -78,6 +79,7 @@ const SERVICE_CONTEXT: Record<
 };
 
 export default function VoiceAssistantScreen() {
+  const { isAuthenticated } = useAuth();
   const { service } = useLocalSearchParams<{ service?: string }>();
   const serviceKey = typeof service === "string" ? service.toLowerCase() : "";
   const activeContext = SERVICE_CONTEXT[serviceKey];
@@ -723,7 +725,7 @@ export default function VoiceAssistantScreen() {
             />
 
             <Text style={styles.footerText}>
-              Guest access
+              {isAuthenticated ? "Signed-in access" : "Guest access"}
             </Text>
           </View>
 

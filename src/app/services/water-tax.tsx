@@ -16,6 +16,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
+import { useAuth } from "../../context/AuthContext";
+import {
+  createBill,
+  createUtilityAccount,
+  getBillHistory,
+} from "../../services/apiClient";
 
 const C = {
   navy: "#172554",
@@ -30,6 +36,7 @@ const C = {
 };
 
 export default function WaterTaxScreen() {
+  const { isAuthenticated, accounts, refreshUserData } = useAuth();
   const [modalVisible, setModalVisible] = useState(false);
   const [assessment, setAssessment] = useState("");
   const [amount, setAmount] = useState("");
@@ -49,7 +56,34 @@ export default function WaterTaxScreen() {
     Array<{ id: string; period: string; amount: string; dueDate: string }>
   >([]);
 
-  const savePreview = () => {
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    getBillHistory("Water")
+      .then((res) => {
+        const bills = res.bills || [];
+        if (bills.length > 0) {
+          const latest = bills[0];
+          setBill({
+            assessment: latest.consumer_number || "",
+            amount: String(latest.amount),
+            taxPeriod: latest.period,
+            dueDate: latest.due_date,
+            lastPayment: latest.status === "Paid" ? String(latest.amount) : "",
+          });
+          setHistory(
+            bills.map((b) => ({
+              id: b.id,
+              period: b.period,
+              amount: String(b.amount),
+              dueDate: b.due_date,
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
+
+  const savePreview = async () => {
     if (!assessment.trim() || !amount.trim() || !taxPeriod.trim() || !dueDate.trim()) {
       Alert.alert("Missing details", "Please fill in all required fields.");
       return;
@@ -65,6 +99,57 @@ export default function WaterTaxScreen() {
       return;
     }
 
+    if (isAuthenticated) {
+      try {
+        let acct = accounts.find(
+          (a) =>
+            a.utility_type === "Water" &&
+            a.consumer_number === assessment.trim()
+        );
+        if (!acct) {
+          const createdAcct = await createUtilityAccount(
+            "Water",
+            assessment.trim()
+          );
+          acct = createdAcct.account;
+        }
+        const isoDue = /^\d{4}-\d{2}-\d{2}$/.test(dueDate.trim())
+          ? dueDate.trim()
+          : new Date().toISOString().slice(0, 10);
+
+        const createdBill = await createBill({
+          account_id: acct.id,
+          period: taxPeriod.trim(),
+          amount: Number(amount),
+          due_date: isoDue,
+          status: "Unpaid",
+        });
+        await refreshUserData();
+        setHistory((prev) => [
+          {
+            id: createdBill.bill.id,
+            period: createdBill.bill.period,
+            amount: String(createdBill.bill.amount),
+            dueDate: createdBill.bill.due_date,
+          },
+          ...prev,
+        ]);
+      } catch (err: any) {
+        Alert.alert("Save error", err?.message || "Could not save water tax.");
+        return;
+      }
+    } else {
+      setHistory((prev) => [
+        {
+          id: String(Date.now()),
+          period: taxPeriod,
+          amount,
+          dueDate,
+        },
+        ...prev,
+      ]);
+    }
+
     setBill({
       assessment,
       amount,
@@ -73,20 +158,12 @@ export default function WaterTaxScreen() {
       lastPayment,
     });
 
-    setHistory((prev) => [
-      {
-        id: String(Date.now()),
-        period: taxPeriod,
-        amount,
-        dueDate,
-      },
-      ...prev,
-    ]);
-
     setModalVisible(false);
     Alert.alert(
-      "Preview updated",
-      "Details are temporarily stored on this screen. Database integration is pending."
+      isAuthenticated ? "Details saved" : "Preview updated",
+      isAuthenticated
+        ? "Water tax record saved to your MyBillMate account."
+        : "Details are temporarily stored on this screen. Log in to save permanently."
     );
   };
 
